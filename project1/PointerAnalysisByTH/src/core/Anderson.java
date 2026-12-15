@@ -189,8 +189,10 @@ public class Anderson {
 				TreeSet<Integer> baseSet = pts.get(sc.base);
 				TreeSet<Integer> srcSet = pts.get(sc.from);
 				if (baseSet == null || baseSet.isEmpty() || srcSet == null || srcSet.isEmpty()) continue;
-				for (Integer objId : baseSet) {
-					if (getOrCreateFieldPts(objId, sc.fieldKey).addAll(srcSet)) {
+				List<Integer> baseSnap = new ArrayList<Integer>(baseSet);
+				List<Integer> srcSnap = new ArrayList<Integer>(srcSet);
+				for (Integer objId : baseSnap) {
+					if (getOrCreateFieldPts(objId, sc.fieldKey).addAll(srcSnap)) {
 						changed = true;
 					}
 				}
@@ -199,11 +201,12 @@ public class Anderson {
 			for (LoadFieldConstraint lc : loadFieldConstraints) {
 				TreeSet<Integer> baseSet = pts.get(lc.base);
 				if (baseSet == null || baseSet.isEmpty()) continue;
+				List<Integer> baseSnap = new ArrayList<Integer>(baseSet);
 				TreeSet<Integer> dstSet = getOrCreateLocalPts(lc.to);
-				for (Integer objId : baseSet) {
+				for (Integer objId : baseSnap) {
 					TreeSet<Integer> fSet = fieldPts.get(objId + "#" + lc.fieldKey);
 					if (fSet != null && !fSet.isEmpty()) {
-						if (dstSet.addAll(fSet)) {
+						if (dstSet.addAll(new ArrayList<Integer>(fSet))) {
 							changed = true;
 						}
 					}
