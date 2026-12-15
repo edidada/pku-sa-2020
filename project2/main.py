@@ -145,6 +145,7 @@ def parse_spec(bmExpr, SynFunExpr):
     int_ops = []
     bool_ops = []
     has_ite = False
+    has_and = False
     for nt in SynFunExpr[4]:
         nt_type = nt[1]
         for prod in nt[2]:
@@ -158,8 +159,11 @@ def parse_spec(bmExpr, SynFunExpr):
                     elif p[0] in ('+', '-', '*', 'mod'):
                         int_ops.append(p[0])
             elif nt_type == 'Bool':
-                if isinstance(p, list) and p[0] in ('<', '<=', '>', '>=', '='):
-                    bool_ops.append(p[0])
+                if isinstance(p, list):
+                    if p[0] in ('<', '<=', '>', '>=', '='):
+                        bool_ops.append(p[0])
+                    elif p[0] == 'and':
+                        has_and = True
 
     return {
         'fun_name': fun_name,
@@ -171,6 +175,7 @@ def parse_spec(bmExpr, SynFunExpr):
         'int_ops': list(dict.fromkeys(int_ops)),
         'bool_ops': list(dict.fromkeys(bool_ops)),
         'has_ite': has_ite,
+        'has_and': has_and,
     }
 
 
@@ -308,15 +313,28 @@ def synthesize_cegis_dt(spec, checker):
                 terms.append(make_repeated_sum(x, k))
 
     # Build candidate predicates
+    has_and = spec['has_and']
+
     preds = []
     if len(arg_names) > 2:
-        pred_op = '<=' if '<=' in bool_ops else ('<' if '<' in bool_ops else bool_ops[0])
-        for i, a in enumerate(var_terms):
-            for j, b in enumerate(var_terms):
-                if i < j:
-                    preds.append([pred_op, a, b])
-                    if pred_op in ('<', '>'):
-                        preds.append([pred_op, b, a])
+        if has_and and '>=' in bool_ops:
+            for a in var_terms:
+                for b in var_terms:
+                    if a != b:
+                        preds.append(['>=', a, b])
+        elif has_and and '<=' in bool_ops:
+            for a in var_terms:
+                for b in var_terms:
+                    if a != b:
+                        preds.append(['<=', a, b])
+        else:
+            pred_op = '<=' if '<=' in bool_ops else ('<' if '<' in bool_ops else bool_ops[0])
+            for i, a in enumerate(var_terms):
+                for j, b in enumerate(var_terms):
+                    if i < j:
+                        preds.append([pred_op, a, b])
+                        if pred_op in ('<', '>'):
+                            preds.append([pred_op, b, a])
     else:
         # Small arity (s1, s2, s3, max2, array_search_2): include var-vs-var & term-vs-const predicates
         ops_to_use = [op for op in ('<=', '=', '<', '>=', '>') if op in bool_ops]
@@ -328,7 +346,6 @@ def synthesize_cegis_dt(spec, checker):
                         if op in ('<', '>'):
                             preds.append([op, b, a])
         if len(arg_names) == 1:
-            # Compare generated variable terms against grammar constants
             pred_op = '<=' if '<=' in bool_ops else bool_ops[0]
             cand_lhs = [t for t in terms if t not in const_terms]
             for lhs in cand_lhs:
@@ -389,6 +406,12 @@ def synthesize_cegis_dt(spec, checker):
                 valid.add(idx)
         return valid
 
+    def fold_and(plist):
+        res = plist[0]
+        for p in plist[1:]:
+            res = ['and', res, p]
+        return res
+
     def learn_tree(indices, pts_valid, pts_arg_envs):
         common = set(pts_valid[indices[0]])
         for idx in indices[1:]:
@@ -397,6 +420,35 @@ def synthesize_cegis_dt(spec, checker):
                 break
         if common:
             return terms[min(common)]
+
+        # If 'and' is available in the grammar, try learning a compact conjunctive decision-list rule first
+        if has_and and len(arg_names) > 2:
+            term_freq = {}
+            for idx in indices:
+                for tid in pts_valid[idx]:
+                    term_freq[tid] = term_freq.get(tid, 0) + 1
+            for tid, _cnt in sorted(term_freq.items(), key=lambda kv: (-kv[1], kv[0])):
+                pos = [idx for idx in indices if tid in pts_valid[idx]]
+                neg = [idx for idx in indices if tid not in pts_valid[idx]]
+                if not pos or not neg:
+                    continue
+                valid_preds = [p for p in preds if all(eval_pred(p, pts_arg_envs[i]) for i in pos)]
+                rem_neg = set(neg)
+                chosen = []
+                while rem_neg:
+                    best_p = None
+                    best_elim = 0
+                    for p in valid_preds:
+                        elim = sum(1 for i in rem_neg if not eval_pred(p, pts_arg_envs[i]))
+                        if elim > best_elim:
+                            best_elim = elim
+                            best_p = p
+                    if best_p is None:
+                        break
+                    chosen.append(best_p)
+                    rem_neg = {i for i in rem_neg if eval_pred(best_p, pts_arg_envs[i])}
+                if not rem_neg and chosen:
+                    return ['ite', fold_and(chosen), terms[tid], learn_tree(neg, pts_valid, pts_arg_envs)]
 
         best_pred = None
         best_score = -1
