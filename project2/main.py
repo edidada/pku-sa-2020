@@ -194,15 +194,25 @@ def synthesize_bottom_up_oe(spec, checker):
 
     # Sample variable environments for fast filtering & observational equivalence
     n_vars = len(var_names)
+    diverse_points = [
+        (0, 1, 2, 3, -1),
+        (1, 2, 3, -2, 4),
+        (2, 5, 1, 4, -3),
+        (-1, 3, 4, 2, 5),
+        (3, -2, 5, 1, 0),
+        (4, 1, -3, 5, 2),
+        (5, 0, 2, -1, 3),
+        (-3, -1, 2, 4, 1),
+        (7, 3, 1, 2, -2),
+        (2, -4, 6, 3, 1),
+    ]
     test_var_envs = []
     if n_vars == 1:
         for v in [0, 1, 2, 3, 5, 7, 11, -3]:
             test_var_envs.append({var_names[0]: v})
     else:
-        import itertools
-        seed_vals = [0, 1, 2, -1, 3]
-        for tup in itertools.islice(itertools.product(seed_vals, repeat=n_vars), 12):
-            test_var_envs.append(dict(zip(var_names, tup)))
+        for pt in diverse_points:
+            test_var_envs.append({var_names[k]: pt[k % len(pt)] for k in range(n_vars)})
 
     # Sample argument environments for OE signature
     n_args = len(arg_names)
@@ -211,9 +221,8 @@ def synthesize_bottom_up_oe(spec, checker):
         for v in [0, 1, 2, 3, 4, 5, 7, 11, -2]:
             oe_arg_envs.append({arg_names[0]: v})
     else:
-        import itertools
-        for tup in itertools.islice(itertools.product([0, 1, 2, -1, 3], repeat=n_args), 16):
-            oe_arg_envs.append(dict(zip(arg_names, tup)))
+        for pt in diverse_points:
+            oe_arg_envs.append({arg_names[k]: pt[k % len(pt)] for k in range(n_args)})
 
     def passes_fast_checks(expr):
         def fn_eval(arg_vals):
