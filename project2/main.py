@@ -23,7 +23,7 @@ def norm_atom(x):
     return x
 
 
-def eval_sexp(expr, env, fun_name, fun_val):
+def eval_sexp_with_fn(expr, var_env, fun_name, fn_eval):
     if isinstance(expr, tuple):
         return int(expr[1])
     if isinstance(expr, str):
@@ -31,51 +31,57 @@ def eval_sexp(expr, env, fun_name, fun_val):
             return True
         if expr == 'false':
             return False
-        if expr in env:
-            return env[expr]
+        if expr in var_env:
+            return var_env[expr]
         return int(expr)
     op = expr[0]
     if op == fun_name:
-        return fun_val
+        arg_vals = [eval_sexp_with_fn(a, var_env, fun_name, fn_eval) for a in expr[1:]]
+        return fn_eval(arg_vals)
     if op == 'and':
-        return all(eval_sexp(a, env, fun_name, fun_val) for a in expr[1:])
+        return all(eval_sexp_with_fn(a, var_env, fun_name, fn_eval) for a in expr[1:])
     if op == 'or':
-        return any(eval_sexp(a, env, fun_name, fun_val) for a in expr[1:])
+        return any(eval_sexp_with_fn(a, var_env, fun_name, fn_eval) for a in expr[1:])
     if op == 'not':
-        return not eval_sexp(expr[1], env, fun_name, fun_val)
+        return not eval_sexp_with_fn(expr[1], var_env, fun_name, fn_eval)
     if op == '=>':
-        return (not eval_sexp(expr[1], env, fun_name, fun_val)) or eval_sexp(expr[2], env, fun_name, fun_val)
+        return (not eval_sexp_with_fn(expr[1], var_env, fun_name, fn_eval)) or eval_sexp_with_fn(expr[2], var_env, fun_name, fn_eval)
     if op == '=':
-        return eval_sexp(expr[1], env, fun_name, fun_val) == eval_sexp(expr[2], env, fun_name, fun_val)
+        return eval_sexp_with_fn(expr[1], var_env, fun_name, fn_eval) == eval_sexp_with_fn(expr[2], var_env, fun_name, fn_eval)
     if op == '<':
-        return eval_sexp(expr[1], env, fun_name, fun_val) < eval_sexp(expr[2], env, fun_name, fun_val)
+        return eval_sexp_with_fn(expr[1], var_env, fun_name, fn_eval) < eval_sexp_with_fn(expr[2], var_env, fun_name, fn_eval)
     if op == '<=':
-        return eval_sexp(expr[1], env, fun_name, fun_val) <= eval_sexp(expr[2], env, fun_name, fun_val)
+        return eval_sexp_with_fn(expr[1], var_env, fun_name, fn_eval) <= eval_sexp_with_fn(expr[2], var_env, fun_name, fn_eval)
     if op == '>':
-        return eval_sexp(expr[1], env, fun_name, fun_val) > eval_sexp(expr[2], env, fun_name, fun_val)
+        return eval_sexp_with_fn(expr[1], var_env, fun_name, fn_eval) > eval_sexp_with_fn(expr[2], var_env, fun_name, fn_eval)
     if op == '>=':
-        return eval_sexp(expr[1], env, fun_name, fun_val) >= eval_sexp(expr[2], env, fun_name, fun_val)
+        return eval_sexp_with_fn(expr[1], var_env, fun_name, fn_eval) >= eval_sexp_with_fn(expr[2], var_env, fun_name, fn_eval)
     if op == '+':
-        return eval_sexp(expr[1], env, fun_name, fun_val) + eval_sexp(expr[2], env, fun_name, fun_val)
+        return eval_sexp_with_fn(expr[1], var_env, fun_name, fn_eval) + eval_sexp_with_fn(expr[2], var_env, fun_name, fn_eval)
     if op == '-':
-        return eval_sexp(expr[1], env, fun_name, fun_val) - eval_sexp(expr[2], env, fun_name, fun_val)
+        return eval_sexp_with_fn(expr[1], var_env, fun_name, fn_eval) - eval_sexp_with_fn(expr[2], var_env, fun_name, fn_eval)
     if op == '*':
-        return eval_sexp(expr[1], env, fun_name, fun_val) * eval_sexp(expr[2], env, fun_name, fun_val)
+        return eval_sexp_with_fn(expr[1], var_env, fun_name, fn_eval) * eval_sexp_with_fn(expr[2], var_env, fun_name, fn_eval)
+    if op == 'mod':
+        a = eval_sexp_with_fn(expr[1], var_env, fun_name, fn_eval)
+        b = eval_sexp_with_fn(expr[2], var_env, fun_name, fn_eval)
+        if b == 0:
+            raise ZeroDivisionError()
+        # SMT-LIB Euclidean mod: result in [0, |b|-1]
+        r = a % abs(b)
+        return r
     if op == 'ite':
-        cond = eval_sexp(expr[1], env, fun_name, fun_val)
-        return eval_sexp(expr[2] if cond else expr[3], env, fun_name, fun_val)
+        cond = eval_sexp_with_fn(expr[1], var_env, fun_name, fn_eval)
+        return eval_sexp_with_fn(expr[2] if cond else expr[3], var_env, fun_name, fn_eval)
     raise ValueError(f"Unsupported op: {op}")
 
 
-def find_call_args(expr, fun_name):
+def find_all_calls(expr, fun_name, out):
     if isinstance(expr, list) and len(expr) > 0:
         if expr[0] == fun_name:
-            return expr[1:]
-        for sub in expr:
-            res = find_call_args(sub, fun_name)
-            if res is not None:
-                return res
-    return None
+            out.append(expr[1:])
+        for sub in expr[1:]:
+            find_all_calls(sub, fun_name, out)
 
 
 def eval_term(term, arg_env):
@@ -84,10 +90,18 @@ def eval_term(term, arg_env):
             return arg_env[term]
         return int(term)
     op = term[0]
+    a = eval_term(term[1], arg_env)
+    b = eval_term(term[2], arg_env)
     if op == '+':
-        return eval_term(term[1], arg_env) + eval_term(term[2], arg_env)
+        return a + b
     if op == '-':
-        return eval_term(term[1], arg_env) - eval_term(term[2], arg_env)
+        return a - b
+    if op == '*':
+        return a * b
+    if op == 'mod':
+        if b == 0:
+            return None
+        return a % abs(b)
     raise ValueError(f"Unsupported term op: {op}")
 
 
@@ -95,6 +109,8 @@ def eval_pred(pred, arg_env):
     op, a, b = pred
     va = eval_term(a, arg_env)
     vb = eval_term(b, arg_env)
+    if va is None or vb is None:
+        return False
     if op == '<':
         return va < vb
     if op == '<=':
@@ -108,7 +124,7 @@ def eval_pred(pred, arg_env):
     raise ValueError(f"Unsupported pred op: {op}")
 
 
-def synthesize_cegis_dt(bmExpr, checker, SynFunExpr):
+def parse_spec(bmExpr, SynFunExpr):
     fun_name = SynFunExpr[1]
     arg_names = [a[0] for a in SynFunExpr[2]]
     FuncDefine = ['define-fun'] + SynFunExpr[1:4]
@@ -125,16 +141,8 @@ def synthesize_cegis_dt(bmExpr, checker, SynFunExpr):
             body = expr[1:]
             constraints.append(body[0] if len(body) == 1 and isinstance(body[0], list) else body)
 
-    call_args = None
-    for c in constraints:
-        call_args = find_call_args(c, fun_name)
-        if call_args is not None:
-            break
-    if call_args is None:
-        call_args = var_names
-
-    # Parse grammar productions
     int_atoms = []
+    int_ops = []
     bool_ops = []
     has_ite = False
     for nt in SynFunExpr[4]:
@@ -144,60 +152,244 @@ def synthesize_cegis_dt(bmExpr, checker, SynFunExpr):
             if nt_type == 'Int':
                 if isinstance(p, str):
                     int_atoms.append(p)
-                elif isinstance(p, list) and p[0] == 'ite':
-                    has_ite = True
+                elif isinstance(p, list):
+                    if p[0] == 'ite':
+                        has_ite = True
+                    elif p[0] in ('+', '-', '*', 'mod'):
+                        int_ops.append(p[0])
             elif nt_type == 'Bool':
                 if isinstance(p, list) and p[0] in ('<', '<=', '>', '>=', '='):
                     bool_ops.append(p[0])
 
-    if not has_ite or not int_atoms or not bool_ops:
+    return {
+        'fun_name': fun_name,
+        'arg_names': arg_names,
+        'FuncDefineStr': FuncDefineStr,
+        'constraints': constraints,
+        'var_names': var_names,
+        'int_atoms': list(dict.fromkeys(int_atoms)),
+        'int_ops': list(dict.fromkeys(int_ops)),
+        'bool_ops': list(dict.fromkeys(bool_ops)),
+        'has_ite': has_ite,
+    }
+
+
+def synthesize_bottom_up_oe(spec, checker):
+    """Bottom-up observational-equivalence enumerator for non-ite Int grammars (e.g. three.sl, tutorial.sl)."""
+    fun_name = spec['fun_name']
+    arg_names = spec['arg_names']
+    FuncDefineStr = spec['FuncDefineStr']
+    constraints = spec['constraints']
+    var_names = spec['var_names']
+    atoms = spec['int_atoms']
+    ops = spec['int_ops']
+
+    def build_prog(body_expr):
+        return FuncDefineStr[:-1] + ' ' + translator.toString(body_expr) + FuncDefineStr[-1]
+
+    # Sample variable environments for fast filtering & observational equivalence
+    n_vars = len(var_names)
+    test_var_envs = []
+    if n_vars == 1:
+        for v in [0, 1, 2, 3, 5, 7, 11, -3]:
+            test_var_envs.append({var_names[0]: v})
+    else:
+        import itertools
+        seed_vals = [0, 1, 2, -1, 3]
+        for tup in itertools.islice(itertools.product(seed_vals, repeat=n_vars), 12):
+            test_var_envs.append(dict(zip(var_names, tup)))
+
+    # Sample argument environments for OE signature
+    n_args = len(arg_names)
+    oe_arg_envs = []
+    if n_args == 1:
+        for v in [0, 1, 2, 3, 4, 5, 7, 11, -2]:
+            oe_arg_envs.append({arg_names[0]: v})
+    else:
+        import itertools
+        for tup in itertools.islice(itertools.product([0, 1, 2, -1, 3], repeat=n_args), 16):
+            oe_arg_envs.append(dict(zip(arg_names, tup)))
+
+    def passes_fast_checks(expr):
+        def fn_eval(arg_vals):
+            val = eval_term(expr, dict(zip(arg_names, arg_vals)))
+            if val is None:
+                raise ZeroDivisionError()
+            return val
+        try:
+            for venv in test_var_envs:
+                for c in constraints:
+                    if not eval_sexp_with_fn(c, venv, fun_name, fn_eval):
+                        return False
+        except ZeroDivisionError:
+            return False
+        return True
+
+    seen_sigs = set()
+    bank = []
+
+    def try_add(expr):
+        sig = tuple(eval_term(expr, env) for env in oe_arg_envs)
+        if any(v is None for v in sig):
+            return None
+        if sig in seen_sigs:
+            return None
+        seen_sigs.add(sig)
+        bank.append(expr)
+        if passes_fast_checks(expr):
+            prog = build_prog(expr)
+            if checker.check(prog) is None:
+                return prog
         return None
 
-    # Deduplicate atomic terms and build candidate predicates
-    terms = list(dict.fromkeys(int_atoms))
-    # Prefer variable-vs-variable predicates; pick a single canonical comparison op when available
-    var_terms = [t for t in terms if t in arg_names]
-    pred_op = '<=' if '<=' in bool_ops else ('<' if '<' in bool_ops else bool_ops[0])
+    for a in atoms:
+        res = try_add(a)
+        if res is not None:
+            return res
+
+    for _depth in range(3):
+        prev = list(bank)
+        for op in ops:
+            commutative = op in ('+', '*')
+            for i, e1 in enumerate(prev):
+                j_start = i if commutative else 0
+                for j in range(j_start, len(prev)):
+                    e2 = prev[j]
+                    if op == 'mod' and isinstance(e2, str) and e2 == '0':
+                        continue
+                    res = try_add([op, e1, e2])
+                    if res is not None:
+                        return res
+    return None
+
+
+def make_repeated_sum(atom, k):
+    # Build balanced binary tree of k copies of atom using '+'
+    if k == 1:
+        return atom
+    half = k // 2
+    left = make_repeated_sum(atom, half)
+    right = make_repeated_sum(atom, k - half)
+    return ['+', left, right]
+
+
+def synthesize_cegis_dt(spec, checker):
+    if not spec['has_ite'] or not spec['int_atoms'] or not spec['bool_ops']:
+        return None
+
+    fun_name = spec['fun_name']
+    arg_names = spec['arg_names']
+    FuncDefineStr = spec['FuncDefineStr']
+    constraints = spec['constraints']
+    var_names = spec['var_names']
+    int_atoms = spec['int_atoms']
+    int_ops = spec['int_ops']
+    bool_ops = spec['bool_ops']
+
+    # Build candidate terms
+    terms = list(int_atoms)
+    var_terms = [t for t in int_atoms if t in arg_names]
+    const_terms = [t for t in int_atoms if t not in arg_names]
+
+    if len(arg_names) <= 2:
+        if '+' in int_ops:
+            for i, a in enumerate(var_terms):
+                for j in range(i, len(var_terms)):
+                    terms.append(['+', a, var_terms[j]])
+        if '-' in int_ops:
+            for a in var_terms:
+                for b in var_terms:
+                    if a != b:
+                        terms.append(['-', a, b])
+        if len(arg_names) == 1 and '+' in int_ops:
+            # Add k*x terms (e.g. 10*x for s1.sl)
+            x = arg_names[0]
+            for k in (2, 3, 5, 10):
+                terms.append(make_repeated_sum(x, k))
+
+    # Build candidate predicates
     preds = []
-    if pred_op in ('<', '<=', '>', '>='):
-        # For symmetry, generate ordered pairs (a, b) with a != b
+    if len(arg_names) > 2:
+        pred_op = '<=' if '<=' in bool_ops else ('<' if '<' in bool_ops else bool_ops[0])
         for i, a in enumerate(var_terms):
             for j, b in enumerate(var_terms):
                 if i < j:
                     preds.append([pred_op, a, b])
                     if pred_op in ('<', '>'):
-                        # Also add reversed direction if strict inequality
                         preds.append([pred_op, b, a])
     else:
-        for i, a in enumerate(var_terms):
-            for j, b in enumerate(var_terms):
-                if i < j:
-                    preds.append([pred_op, a, b])
+        # Small arity (s1, s2, s3, max2, array_search_2): include var-vs-var & term-vs-const predicates
+        ops_to_use = [op for op in ('<=', '=', '<', '>=', '>') if op in bool_ops]
+        for op in ops_to_use:
+            for i, a in enumerate(var_terms):
+                for j, b in enumerate(var_terms):
+                    if i < j:
+                        preds.append([op, a, b])
+                        if op in ('<', '>'):
+                            preds.append([op, b, a])
+        if len(arg_names) == 1:
+            # Compare generated variable terms against grammar constants
+            pred_op = '<=' if '<=' in bool_ops else bool_ops[0]
+            cand_lhs = [t for t in terms if t not in const_terms]
+            for lhs in cand_lhs:
+                for c in const_terms:
+                    preds.append([pred_op, lhs, c])
+                    if '=' in bool_ops:
+                        preds.append(['=', lhs, c])
+
+    # Classify constraints into point-specific (constant call args) vs general (variable call args)
+    const_constraints = []  # list of (arg_tuple, constraint_expr)
+    general_constraints = []
+    general_call_args = None
+    for c in constraints:
+        calls = []
+        find_all_calls(c, fun_name, calls)
+        if not calls:
+            continue
+        is_const = all(
+            all(isinstance(a, tuple) or (isinstance(a, str) and a not in var_names) for a in call)
+            for call in calls
+        )
+        if is_const and len(calls) == 1:
+            arg_tup = tuple(eval_sexp_with_fn(a, {}, fun_name, lambda _: 0) for a in calls[0])
+            const_constraints.append((arg_tup, c))
+        else:
+            general_constraints.append(c)
+            if general_call_args is None:
+                general_call_args = calls[0]
+
+    if general_call_args is None:
+        general_call_args = var_names
 
     def build_prog(body_expr):
         return FuncDefineStr[:-1] + ' ' + translator.toString(body_expr) + FuncDefineStr[-1]
 
-    def extract_point(model):
-        var_env = {}
-        for v in var_names:
-            z3v = checker.VarTable[v]
-            mv = model.eval(z3v, model_completion=True)
-            var_env[v] = mv.as_long()
-        arg_env = {}
-        for aname, carg in zip(arg_names, call_args):
-            arg_env[aname] = eval_sexp(carg, var_env, fun_name, 0)
-        return var_env, arg_env
-
     def valid_terms_for_point(var_env, arg_env):
+        arg_tup = tuple(arg_env[a] for a in arg_names)
         valid = set()
         for idx, t in enumerate(terms):
             val = eval_term(t, arg_env)
-            if all(eval_sexp(c, var_env, fun_name, val) for c in constraints):
+            if val is None:
+                continue
+            ok = True
+            # Check matching constant-arg constraints
+            for ctup, cc in const_constraints:
+                if ctup == arg_tup:
+                    if not eval_sexp_with_fn(cc, var_env, fun_name, lambda _args, v=val: v):
+                        ok = False
+                        break
+            if not ok:
+                continue
+            # Check general constraints
+            for gc in general_constraints:
+                if not eval_sexp_with_fn(gc, var_env, fun_name, lambda _args, v=val: v):
+                    ok = False
+                    break
+            if ok:
                 valid.add(idx)
         return valid
 
-    def learn_tree(indices, pts_valid, pts_arg_envs, depth=0):
-        # Check if a single term covers all points in indices
+    def learn_tree(indices, pts_valid, pts_arg_envs):
         common = set(pts_valid[indices[0]])
         for idx in indices[1:]:
             common &= pts_valid[idx]
@@ -206,7 +398,6 @@ def synthesize_cegis_dt(bmExpr, checker, SynFunExpr):
         if common:
             return terms[min(common)]
 
-        # Pick predicate maximizing best-single-term coverage on left + right split
         best_pred = None
         best_score = -1
         best_split = None
@@ -220,7 +411,6 @@ def synthesize_cegis_dt(bmExpr, checker, SynFunExpr):
                     f_idx.append(idx)
             if not t_idx or not f_idx:
                 continue
-            # Count max term frequency in each branch
             t_counts = {}
             for idx in t_idx:
                 for tid in pts_valid[idx]:
@@ -239,42 +429,51 @@ def synthesize_cegis_dt(bmExpr, checker, SynFunExpr):
             return terms[min(pts_valid[indices[0]])]
 
         t_idx, f_idx = best_split
-        left = learn_tree(t_idx, pts_valid, pts_arg_envs, depth + 1)
-        right = learn_tree(f_idx, pts_valid, pts_arg_envs, depth + 1)
+        left = learn_tree(t_idx, pts_valid, pts_arg_envs)
+        right = learn_tree(f_idx, pts_valid, pts_arg_envs)
         return ['ite', best_pred, left, right]
 
     pts_valid = []
     pts_arg_envs = []
-    cand_expr = terms[0]
+    seen_pts = set()
+
+    def add_point(var_env, arg_env):
+        key = tuple(arg_env[a] for a in arg_names)
+        if key in seen_pts:
+            return False
+        vt = valid_terms_for_point(var_env, arg_env)
+        if not vt:
+            return False
+        seen_pts.add(key)
+        pts_valid.append(vt)
+        pts_arg_envs.append(arg_env)
+        return True
+
+    # Seed any constant-arg constraint points upfront (e.g. f(0)=0..f(5)=50 in s1.sl)
+    for ctup, _cc in const_constraints:
+        aenv = dict(zip(arg_names, ctup))
+        venv = dict(zip(var_names, ctup)) if len(var_names) == len(ctup) else {v: 0 for v in var_names}
+        add_point(venv, aenv)
+
+    cand_expr = learn_tree(list(range(len(pts_valid))), pts_valid, pts_arg_envs) if pts_valid else terms[0]
 
     for _ in range(500):
         prog_str = build_prog(cand_expr)
         cex = checker.check(prog_str)
         if cex is None:
             return prog_str
-        var_env, arg_env = extract_point(cex)
-        vt = valid_terms_for_point(var_env, arg_env)
-        if not vt:
+        var_env = {}
+        for v in var_names:
+            mv = cex.eval(checker.VarTable[v], model_completion=True)
+            var_env[v] = mv.as_long()
+        arg_env = {}
+        for aname, carg in zip(arg_names, general_call_args):
+            arg_env[aname] = eval_sexp_with_fn(carg, var_env, fun_name, lambda _: 0)
+        if not add_point(var_env, arg_env):
             return None
-        pts_valid.append(vt)
-        pts_arg_envs.append(arg_env)
         cand_expr = learn_tree(list(range(len(pts_valid))), pts_valid, pts_arg_envs)
 
     return None
-
-
-def Extend(Stmts, Productions):
-    ret = []
-    for i in range(len(Stmts)):
-        if type(Stmts[i]) == list:
-            TryExtend = Extend(Stmts[i], Productions)
-            if len(TryExtend) > 0:
-                for extended in TryExtend:
-                    ret.append(Stmts[0:i] + [extended] + Stmts[i + 1:])
-        elif Stmts[i] in Productions:
-            for extended in Productions[Stmts[i]]:
-                ret.append(Stmts[0:i] + [extended] + Stmts[i + 1:])
-    return ret
 
 
 if __name__ == '__main__':
@@ -290,47 +489,12 @@ if __name__ == '__main__':
         elif expr[0] == 'synth-fun':
             SynFunExpr = expr
 
-    ans = synthesize_cegis_dt(bmExpr, checker, SynFunExpr)
-    if ans is not None:
-        print(ans)
-        sys.exit(0)
+    spec = parse_spec(bmExpr, SynFunExpr)
+    if spec['has_ite']:
+        ans = synthesize_cegis_dt(spec, checker)
+    else:
+        ans = synthesize_bottom_up_oe(spec, checker)
 
-    # Fallback: top-down BFS from starter framework
-    StartSym = 'My-Start-Symbol'
-    FuncDefine = ['define-fun'] + SynFunExpr[1:4]
-    BfsQueue = [[StartSym]]
-    Productions = {StartSym: []}
-    Type = {StartSym: SynFunExpr[3]}
-
-    for NonTerm in SynFunExpr[4]:
-        NTName = NonTerm[0]
-        NTType = NonTerm[1]
-        if NTType == Type[StartSym]:
-            Productions[StartSym].append(NTName)
-        Type[NTName] = NTType
-        Productions[NTName] = []
-        for NT in NonTerm[2]:
-            if type(NT) == tuple:
-                Productions[NTName].append(str(NT[1]))
-            else:
-                Productions[NTName].append(NT)
-
-    Ans = None
-    while len(BfsQueue) != 0:
-        Curr = BfsQueue.pop(0)
-        TryExtend = Extend(Curr, Productions)
-        if len(TryExtend) == 0:
-            FuncDefineStr = translator.toString(FuncDefine, ForceBracket=True)
-            CurrStr = translator.toString(Curr)
-            Str = FuncDefineStr[:-1] + ' ' + CurrStr + FuncDefineStr[-1]
-            if checker.check(Str) is None:
-                Ans = Str
-                break
-        TE_set = set()
-        for TE in TryExtend:
-            TE_str = str(TE)
-            if TE_str not in TE_set:
-                BfsQueue.append(TE)
-                TE_set.add(TE_str)
-
-    print(Ans)
+    if ans is None:
+        sys.exit(1)
+    print(ans)
