@@ -62,6 +62,7 @@ public class WholeProgramTransformer extends SceneTransformer {
 		while (qr.hasNext()) {
 			SootMethod sm = qr.next().method();
 			if (!sm.hasActiveBody()) continue;
+			if (sm.getDeclaringClass().isJavaLibraryClass()) continue;
 			methods.add(sm);
 			MethodSummary ms = new MethodSummary();
 			Body body = sm.getActiveBody();
