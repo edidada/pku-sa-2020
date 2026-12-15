@@ -1,4 +1,10 @@
+import collections
+import collections.abc
 import sys
+
+if not hasattr(collections, 'MutableMapping'):
+    collections.MutableMapping = collections.abc.MutableMapping
+
 import sexp
 import translator
 

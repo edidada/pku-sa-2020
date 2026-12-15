@@ -124,7 +124,9 @@ jobs:
           set -euo pipefail
           mkdir -p results/project2
           python - << 'PY'
-          import glob, json, os, subprocess, sys, time
+          import collections, collections.abc, glob, json, os, subprocess, sys, time
+          if not hasattr(collections, 'MutableMapping'):
+              collections.MutableMapping = collections.abc.MutableMapping
           sys.path.insert(0, os.path.abspath('project2'))
           import sexp, translator
           from main import stripComments
