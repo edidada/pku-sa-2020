@@ -47,12 +47,13 @@ jobs:
 
           # Run official test.Hello
           (cd results/project1 && java -cp ../../project1/PointerAnalysisByTH/build_classes:../../project1/PointerAnalysisByTH/soot-trunk.jar \
-            core.MyPointerAnalysis ../../project1/code test.Hello > hello-soot.log 2>&1)
+            core.MyPointerAnalysis ../../project1/code test.Hello 2>&1 | tee hello-soot.log)
+          ls -la results/project1
           cp results/project1/result.txt results/project1/hello-result.txt
 
           # Run official test.FieldSensitivity
           (cd results/project1 && java -cp ../../project1/PointerAnalysisByTH/build_classes:../../project1/PointerAnalysisByTH/soot-trunk.jar \
-            core.MyPointerAnalysis ../../project1/code test.FieldSensitivity > fieldsens-soot.log 2>&1)
+            core.MyPointerAnalysis ../../project1/code test.FieldSensitivity 2>&1 | tee fieldsens-soot.log)
           cp results/project1/result.txt results/project1/fieldsens-result.txt
 
           # Run independent tests (interprocedural return, static field, array elements, aliasing)
