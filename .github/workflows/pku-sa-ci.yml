@@ -1,0 +1,170 @@
+name: PKU Software Analysis Project1 and Project2 Verification
+
+on:
+  push:
+    branches: [edidada/pku-softwareanalysis-labs]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-all:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 8 for Soot Project 1 and Python 3.11 for Project 2
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '8'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Z3 solver for Project 2
+        run: |
+          python -m pip install --upgrade pip
+          pip install z3-solver
+
+      - name: Verify original benchmarks untouched
+        run: |
+          git diff --exit-code origin/main -- project1/code/ project2/open_tests/
+
+      - name: Build and Verify Project 1 (Soot Andersen Pointer Analysis)
+        run: |
+          set -euo pipefail
+          mkdir -p results/project1
+          mkdir -p project1/PointerAnalysisByTH/build_classes
+          javac -cp project1/PointerAnalysisByTH/soot-trunk.jar \
+            -d project1/PointerAnalysisByTH/build_classes \
+            project1/PointerAnalysisByTH/src/core/*.java
+
+          # Run official test.Hello
+          (cd results/project1 && java -cp ../../project1/PointerAnalysisByTH/build_classes:../../project1/PointerAnalysisByTH/soot-trunk.jar \
+            core.MyPointerAnalysis ../../project1/code test.Hello > hello-soot.log 2>&1)
+          cp results/project1/result.txt results/project1/hello-result.txt
+
+          # Run official test.FieldSensitivity
+          (cd results/project1 && java -cp ../../project1/PointerAnalysisByTH/build_classes:../../project1/PointerAnalysisByTH/soot-trunk.jar \
+            core.MyPointerAnalysis ../../project1/code test.FieldSensitivity > fieldsens-soot.log 2>&1)
+          cp results/project1/result.txt results/project1/fieldsens-result.txt
+
+          # Run independent tests (interprocedural return, static field, array elements, aliasing)
+          mkdir -p results/project1/extra_code
+          cp -r project1/code/* results/project1/extra_code/
+          cat > results/project1/extra_code/test/ExtraPTA.java << 'EOF'
+          package test;
+          import benchmark.internal.BenchmarkN;
+          import benchmark.objects.A;
+          import benchmark.objects.B;
+          public class ExtraPTA {
+            static B globalB;
+            static B identity(B x) { return x; }
+            public static void main(String[] args) {
+              BenchmarkN.alloc(11);
+              B b1 = new B();
+              BenchmarkN.alloc(12);
+              B b2 = new B();
+              BenchmarkN.alloc(13);
+              A a1 = new A(b1);
+              B r1 = a1.getF();
+              B r2 = identity(b2);
+              globalB = b1;
+              B g1 = globalB;
+              B[] arr = new B[2];
+              arr[0] = b2;
+              B elem = arr[0];
+              BenchmarkN.test(1, r1);
+              BenchmarkN.test(2, r2);
+              BenchmarkN.test(3, g1);
+              BenchmarkN.test(4, elem);
+            }
+          }
+          EOF
+          javac -cp results/project1/extra_code results/project1/extra_code/test/ExtraPTA.java
+          (cd results/project1 && java -cp ../../project1/PointerAnalysisByTH/build_classes:../../project1/PointerAnalysisByTH/soot-trunk.jar \
+            core.MyPointerAnalysis extra_code test.ExtraPTA > extra-soot.log 2>&1)
+          cp results/project1/result.txt results/project1/extra-result.txt
+
+          python - << 'PY'
+          import json
+          def parse_res(path):
+              out = {}
+              for line in open(path):
+                  line = line.strip()
+                  if not line or ':' not in line:
+                      continue
+                  k, v = line.split(':', 1)
+                  out[int(k.strip())] = [int(x) for x in v.strip().split()] if v.strip() else []
+              return out
+
+          hello = parse_res('results/project1/hello-result.txt')
+          fs = parse_res('results/project1/fieldsens-result.txt')
+          extra = parse_res('results/project1/extra-result.txt')
+          print('Hello:', hello)
+          print('FieldSensitivity:', fs)
+          print('ExtraPTA:', extra)
+          assert hello == {1: [1, 2], 2: [3]}, f'Hello mismatch: {hello}'
+          assert fs == {1: [1], 2: [5], 3: [6]}, f'FieldSensitivity mismatch: {fs}'
+          assert extra == {1: [11], 2: [12], 3: [11], 4: [12]}, f'ExtraPTA mismatch: {extra}'
+          json.dump({'hello': hello, 'field_sensitivity': fs, 'extra_pta': extra, 'passed': True},
+                    open('results/project1/project1-summary.json', 'w'), indent=2)
+          print('PROJECT1_ALL_PASSED')
+          PY
+
+      - name: Verify Project 2 (SyGuS CEGIS + Decision-Tree Solver on all 26 open_tests)
+        run: |
+          set -euo pipefail
+          mkdir -p results/project2
+          python - << 'PY'
+          import glob, json, os, subprocess, sys, time
+          sys.path.insert(0, os.path.abspath('project2'))
+          import sexp, translator
+          from main import stripComments
+
+          tests = sorted(glob.glob('project2/open_tests/*.sl'))
+          print(f'Found {len(tests)} SyGuS benchmarks')
+          assert len(tests) == 26, f'Expected 26 tests, got {len(tests)}'
+
+          summary = []
+          t_all = time.perf_counter()
+          for path in tests:
+              name = os.path.basename(path)
+              t0 = time.perf_counter()
+              proc = subprocess.run([sys.executable, 'project2/main.py', path],
+                                    capture_output=True, text=True, timeout=60, check=True)
+              elapsed = time.perf_counter() - t0
+              ans = proc.stdout.strip()
+              # Independent formal Z3 re-verification using original translator.ReadQuery
+              with open(path) as f:
+                  bm = stripComments(f)
+              bmExpr = sexp.sexp.parseString(bm, parseAll=True).asList()[0]
+              checker = translator.ReadQuery(bmExpr)
+              cex = checker.check(ans)
+              assert cex is None, f'Z3 rejected {name}: {cex}\nans={ans}'
+              print(f'PASS {name:20s} ({elapsed:.3f}s) len={len(ans)}')
+              summary.append({'benchmark': name, 'elapsed_s': round(elapsed, 4), 'len': len(ans), 'z3_verified': True})
+
+          total_s = round(time.perf_counter() - t_all, 3)
+          out = {'total_benchmarks': len(summary), 'passed': len(summary), 'total_elapsed_s': total_s, 'results': summary}
+          json.dump(out, open('results/project2/project2-summary.json', 'w'), indent=2)
+          print(f'PROJECT2_ALL_PASSED: {len(summary)}/{len(summary)} in {total_s}s')
+          PY
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pku-sa-2020-results
+          path: |
+            results/project1/hello-result.txt
+            results/project1/fieldsens-result.txt
+            results/project1/extra-result.txt
+            results/project1/project1-summary.json
+            results/project2/project2-summary.json
+          retention-days: 30
